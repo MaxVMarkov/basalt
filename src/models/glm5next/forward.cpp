@@ -689,7 +689,10 @@ bool GlmForward::run_impl(int seq, const int32_t* tokens, const float* emb_rows,
         logit_rows_ = rows;
     }
     // The drafter's cache rows this window completes. It runs inside the window's own pass because everything it
-    // reads - the collapsed hiddens, the indexer's cells, the scratch - belongs to this window.
+    // reads - the collapsed hiddens, the indexer's cells, the scratch - belongs to this window. Our upstream code
+    // already guards image windows here (tokens == nullptr resets the MTP state instead of dereferencing null in
+    // embed()), so this keeps that handling; the genevera commit's independent fix is the __syncthreads() in
+    // vision.cu that came in with it.
     if (drafts_) {
         if (tokens) {
             if (!mtp_rows(tokens, n_tokens, pos, err)) return false;
