@@ -174,14 +174,18 @@ bool DsModel::load(core::LoadPlan& plan, bool ple_ram, std::string& err) {
                 !engram_->open_ram(engram_ram_.data(), e.rows, err, e.row_bytes))
                 return false;
         } else {
-            const auto cache_rows = (uint32_t) tiers_.ple_row_cache;
+            // env knobs kept for our launchers: --ple-row-cache now covers deepseek41 upstream, --ple-inflight still not
+            uint32_t cache_rows = (uint32_t) tiers_.ple_row_cache;
+            uint32_t inflight = 256;
+            if (const char* v = std::getenv("BASALT_PLE_ROW_CACHE")) cache_rows = (uint32_t) std::strtoull(v, nullptr, 10);
+            if (const char* v = std::getenv("BASALT_PLE_INFLIGHT")) inflight = (uint32_t) std::strtoul(v, nullptr, 10);
             bool known = false;
             const uint64_t budget = platform::ram_budget(&known, /*pinned=*/false);
             if (known && ngram::PleReader::cache_index_bytes(cache_rows) > budget) {
                 err = "not enough RAM for --ple-row-cache";
                 return false;
             }
-            if (!engram_->open(e.path, e.file_offset, e.rows, 256, cache_rows, err, e.row_bytes)) return false;
+            if (!engram_->open(e.path, e.file_offset, e.rows, inflight, cache_rows, err, e.row_bytes)) return false;
         }
     }
     return true;
