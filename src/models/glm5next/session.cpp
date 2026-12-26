@@ -778,7 +778,8 @@ void GlmSession::images_done() {
     }
 }
 
-model::Result GlmSession::prefill_embeddings(const float* rows, int n_rows, int64_t pos, model::ImageGrid) {
+model::Result GlmSession::prefill_embeddings(const float* rows, int n_rows, int64_t pos, model::ImageGrid,
+                                             const model::PrefillCallbacks& callbacks) {
     if (n_rows <= 0) return {model::Status::Refused, "glm5next: an empty image embedding block"};
     std::string err;
     GlmForward* f = forward(err);
@@ -795,8 +796,12 @@ model::Result GlmSession::prefill_embeddings(const float* rows, int n_rows, int6
     const int E = model_.geo().n_embd;
     for (int done = 0; done < n_rows; done += cap) {
         const int piece = std::min(cap, n_rows - done);
+        cells_valid_ = std::min(cells_valid_, pos + done);
         if (!f->run_embeddings(0, rows + (size_t) done * E, piece, pos + done, err))
             return {model::Status::Error, err};
+        cells_valid_ = pos + done + piece;
+        if (callbacks.progress) callbacks.progress(done + piece);
+        if (callbacks.stop && callbacks.stop()) return {model::Status::Ok, ""};
     }
     return {model::Status::Ok, ""};
 }
