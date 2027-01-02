@@ -186,10 +186,13 @@ bool Verifier::dm_init(std::string& err) {
             return false;
         };
         int64_t n_file = 0, n_off = 0;
+        const auto& lay_rf = basalt::kernels::cpu::expert_layout();
+        const bool alias_rf = lay_rf.has_aliases && lay_rf.n_layers == g.n_layers;
         for (int64_t i = 0; i < LE; ++i) {
+            const int64_t l = i / g.n_expert, e = i % g.n_expert;
+            if (alias_rf && lay_rf.is_alias(l)) continue;
             if (hits_.h_res[i] >= 0 || peer_holds(i)) continue;
             ++n_off;
-            const int64_t l = i / g.n_expert, e = i % g.n_expert;
             int fd = -1;
             uint64_t off = 0;
             if (warm_src_->resident_blob(l, e) == nullptr && warm_src_->file_extent(l, e, fd, off)) ++n_file;

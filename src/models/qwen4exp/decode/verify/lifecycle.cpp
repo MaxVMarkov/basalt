@@ -650,9 +650,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     } else if (hits.h_res != nullptr && hits.d_res != nullptr && hits.cache_base != nullptr) {
         {
             bool all_ok = true;
+            const auto& lay_ar = basalt::kernels::cpu::expert_layout();
             for (int64_t l = lb_; l < le_ && all_ok; ++l) {
+                const int64_t cl = lay_ar.canon_layer(l);
                 for (int64_t e = 0; e < g.n_expert; ++e) {
-                    if (hits.h_res[l * g.n_expert + e] < 0) {
+                    if (hits.h_res[cl * g.n_expert + e] < 0) {
                         all_ok = false;
                         break;
                     }

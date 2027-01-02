@@ -408,6 +408,7 @@ bool PeerExperts::arm(const kernels::NativeExpertLayout& L, const float* x, int6
 
 bool PeerExperts::raise(int64_t layer, const int32_t* ids, const int32_t* kind, std::string& err, uint32_t signal_val) {
     if (!armed_) return true;
+    layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
     int groups = 0, rows = 0;
     const int64_t cap = armed_tok_ * armed_k_;
     bool ok = plan(layer, ids, armed_tok_, armed_k_, kind, groups, rows, err);
@@ -660,6 +661,7 @@ bool PeerExperts::add_adapters(const kernels::NativeExpertLayout& L, bool tile, 
 
 bool PeerExperts::launch_layout(int64_t layer, const kernels::NativeExpertLayout& L, const float* x, const int32_t* ids,
                                 int64_t n_tok, int64_t k, const int32_t* kind, std::string& err, float* out, bool mapped_input) {
+    layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
     const bool direct = out != nullptr;
     launched_direct_ = false;
     launched_rows_ = 0;

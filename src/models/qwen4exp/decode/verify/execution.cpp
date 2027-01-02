@@ -549,13 +549,14 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
             CpuWarm& w = *dm_->warm;
             warm_pool_->idle_stop();
             if ((size_t) (l + 1) < w.layer_has_cpu.size() && w.layer_has_cpu[(size_t) (l + 1)] != 0) {
-                w.layer = (int) (l + 1);
+                const int64_t wl1 = basalt::kernels::cpu::expert_layout().canon_layer(l + 1);
+                w.layer = (int) wl1;
                 w.n_tok = std::min(n, (int) kVerifyMaxT);
                 w.xq = dm_->h_xq + (size_t) k * dm_->xq_stride;
-                w.res0 = dm_->shadow0.data() + (size_t) (l + 1) * g.n_expert;
-                w.res1 = dm_->pdev >= 0 ? dm_->shadow1.data() + (size_t) (l + 1) * g.n_expert : nullptr;
+                w.res0 = dm_->shadow0.data() + (size_t) wl1 * g.n_expert;
+                w.res1 = dm_->pdev >= 0 ? dm_->shadow1.data() + (size_t) wl1 * g.n_expert : nullptr;
                 w.xres.clear();
-                for (const DecMoe::XPeer& x : dm_->xp) w.xres.push_back(x.shadow.data() + (size_t) (l + 1) * g.n_expert);
+                for (const DecMoe::XPeer& x : dm_->xp) w.xres.push_back(x.shadow.data() + (size_t) wl1 * g.n_expert);
                 w.arrive.store(0, std::memory_order_relaxed);
                 w.ready.store(0, std::memory_order_relaxed);
                 w.blob = nullptr;

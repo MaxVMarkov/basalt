@@ -355,6 +355,7 @@ public:
     /// survives later RAM homes, e.g. across SLEEP/WAKE).
     bool quota_reserved(int64_t layer, int64_t expert) const {
         if (layer < 0 || expert < 0 || layer >= n_layers_ || expert >= n_expert_) return false;
+        layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
         const size_t i = (size_t) layer * (size_t) n_expert_ + (size_t) expert;
         return i < complement_reserved_.size() && complement_reserved_[i] != 0;
     }

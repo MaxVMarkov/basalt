@@ -50,15 +50,16 @@ bool Verifier::WindowRecorder::post(int64_t l) {
     float* hit_out = v_.hit_out_;
     float* parts_out = v_.parts_;
     const auto& lay = basalt::kernels::cpu::expert_layout();
-    const bool v8_stq = lay.native && lay.has_per_expert(l) && v_.v8_descs_ != nullptr &&
-                        basalt::kernels::cpu::stq_pair_supported(lay.gu_type(l, 0));
+    const int64_t wl = lay.canon_layer(l);
+    const bool v8_stq = lay.native && lay.has_per_expert(wl) && v_.v8_descs_ != nullptr &&
+                        basalt::kernels::cpu::stq_pair_supported(lay.gu_type(wl, 0));
     const Exl3ExpertDesc* v8_layer_descs =
-        v8_stq ? (const Exl3ExpertDesc*) v_.v8_descs_ + (size_t) l * (size_t) g.n_expert : nullptr;
+        v8_stq ? (const Exl3ExpertDesc*) v_.v8_descs_ + (size_t) wl * (size_t) g.n_expert : nullptr;
     // the VRAM groups now; the PCIe groups once the copy engine has landed them in staging.
     // `gy`: the native launch's groups side by side (0: cap, one block row per possible group).
     auto grouped = [&](const unsigned long long* gp, const int32_t* gs, const int32_t* gn, int64_t gy, float* dst_buf) {
         // the layer's GGUF formats (i-quant gate/up, Q2_0 / IQ4_NL down) or v8 per-expert STQ-PAIR1
-        const auto& f = lay.fmt[(size_t) l];
+        const auto& f = lay.fmt[(size_t) wl];
         if (v8_layer_descs != nullptr) {
             {
                 PdlScope ps(pdl);
@@ -78,7 +79,7 @@ bool Verifier::WindowRecorder::post(int64_t l) {
     const int tty = v_.tile_type(l);
     auto tiles = [&](const unsigned long long* gp, const int32_t* gs, const int32_t* gn, const int32_t* gd,
                      const int32_t* gt, float* dst_buf) {
-        const auto& f = lay.fmt[(size_t) l];
+        const auto& f = lay.fmt[(size_t) wl];
         basalt::kernels::moe::Experts ex;
         ex.n_expert = (int) g.n_expert;
         ex.hidden = (int) f.n_embd;
@@ -91,7 +92,7 @@ bool Verifier::WindowRecorder::post(int64_t l) {
         adapt_experts(l, tty, native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff, 0.0f, f.up_type), gs, gn, gd, h16, dst_buf);
     };
     if (dm) {   // CUDA0's entries straight into their parts rows; the other tiers are read by the combine
-        const auto& f = lay.fmt[(size_t) l];
+        const auto& f = lay.fmt[(size_t) wl];
         const NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff, 0.0f, f.up_type);
         // the grouped call's activation: the layer input's float rows (the route kernel's xm) or the q8_1 rows, by the
         // layer's activation kind (as native_expert_act_rows)
@@ -105,7 +106,7 @@ bool Verifier::WindowRecorder::post(int64_t l) {
             tiles(P->ptr, P->start, P->counts, P->dst, P->tok, parts_out);
         } else if (glue_on) {
             DmGlueArgs ga;
-            ga.ids = v_.ids_; ga.ptab = v_.dm_->ptab0 + l * g.n_expert;
+            ga.ids = v_.ids_; ga.ptab = v_.dm_->ptab0 + wl * g.n_expert;
             ga.n_tok = n; ga.k = (int) K; ga.n_expert = (int) g.n_expert;
             ga.plan = P; ga.xq = v_.nat_xq_;
             { ga.ring_on = true; ga.ring = glue_ring; }
@@ -228,7 +229,7 @@ bool Verifier::WindowRecorder::post(int64_t l) {
                     const WeightRef* w = nv.get(nm);
                     if (w != nullptr) add(w->data, w->bytes);
                 }
-                pf.ids = v_.ids_; pf.n_ids = n * (int) K; pf.n_expert = (int) g.n_expert; pf.ptab = v_.dm_->ptab0 + l * g.n_expert;
+                pf.ids = v_.ids_; pf.n_ids = n * (int) K; pf.n_expert = (int) g.n_expert; pf.ptab = v_.dm_->ptab0 + wl * g.n_expert;
             }
             cudaEventRecord(v_.lz_fork_, cs);
             cudaStreamWaitEvent(v_.lz_s_, v_.lz_fork_, 0);

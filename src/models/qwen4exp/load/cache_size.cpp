@@ -517,12 +517,15 @@ int cache_size(Context& context) {
     // kVerifyHostMaxT rows and the verifier takes no more (explicit_partial_window_rows, the memory plan's rows too).
     // Decided here, as the automatic rows are: what is already sized was sized at the whole windows' rows, never fewer.
     if (!auto_cache && !multi_gpu && !tp_on && o.peer_device < 1 && !o.gpus.diag_same) {
+        const auto& lay_cs = basalt::kernels::cpu::expert_layout();
+        const int64_t experts_total = lay_cs.unique_layers() > 0 ? lay_cs.unique_layers() * g.n_expert
+                                                                 : g.n_layers * g.n_expert;
         const int rows =
-            explicit_partial_window_rows(o.serve, true, o.batch, o.spec, o.expert_cache, g.n_layers * g.n_expert);
+            explicit_partial_window_rows(o.serve, true, o.batch, o.spec, o.expert_cache, experts_total);
         if (rows > 0) {
             basalt::log::info("basalt generate", "verify windows: %d rows (of %d): --expert-cache %d of %lld experts",
                               rows, basalt::kernels::verify_window_rows(o.batch, o.spec), o.expert_cache,
-                              (long long) (g.n_layers * g.n_expert));
+                              (long long) experts_total);
             o.window_rows = rows;
         }
     }

@@ -252,11 +252,16 @@ int token_path(Context& context) {
                 basalt::log::info("basalt generate", "expert arena: %.2f GiB of VRAM-held experts handed back to the OS",
                              (double) released / (1024.0 * 1024.0 * 1024.0));
             int64_t pf = 0;
-            for (size_t i = 0; i < host_res.size(); ++i)
-                if (host_res[i] == basalt::core::kNotResident) {
-                    srcp->prefetch((int64_t) i / g.n_expert, (int64_t) i % g.n_expert);
-                    ++pf;
-                }
+            {
+                const auto& lay_tp = basalt::kernels::cpu::expert_layout();
+                const bool alias_tp = lay_tp.has_aliases && lay_tp.n_layers == g.n_layers;
+                for (size_t i = 0; i < host_res.size(); ++i)
+                    if (host_res[i] == basalt::core::kNotResident &&
+                        !(alias_tp && lay_tp.is_alias((int64_t) i / g.n_expert))) {
+                        srcp->prefetch((int64_t) i / g.n_expert, (int64_t) i % g.n_expert);
+                        ++pf;
+                    }
+            }
             (void) pf;
         }
         for (auto& st : stages) {   // layer split across GPUs: the same table on every device

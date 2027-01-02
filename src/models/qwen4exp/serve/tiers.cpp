@@ -3,6 +3,7 @@
 #include "basalt/models/qwen4exp/serve/usage_counts.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "engine.hpp"
+#include "basalt/kernels/cpu/expert_layout.hpp"
 
 namespace basalt::models::qwen4exp::serve {
 
@@ -23,13 +24,24 @@ bool sync_event(cudaEvent_t ev, const char* what) {
 // the prompt adds its routed-entry counts scaled to kSeedTokens tokens of usage.  Resident experts are always seeded;
 // of the rest only the kSeedTop with the most prompt entries are (a peer-held one weighs kPeerHeldWeight, since it
 // costs less to leave where it is than a CPU one).
-void seed_usage_from_prompt(std::vector<float>& usage, const std::vector<uint32_t>& hist, int64_t tokens,
+void seed_usage_from_prompt(std::vector<float>& usage, const std::vector<uint32_t>& hist_in, int64_t tokens,
                             const std::vector<int32_t>& host_res, const std::vector<uint8_t>& loan_experts,
                             int64_t n_expert, const basalt::core::PeerExperts& peer) {
     constexpr double kSeedTokens = 64.0;
     constexpr float kSeedKeep = 0.3f;
     constexpr size_t kSeedTop = 32;
-    if (tokens <= 0 || usage.empty() || hist.size() != usage.size() || host_res.size() != usage.size()) return;
+    if (tokens <= 0 || usage.empty() || hist_in.size() != usage.size() || host_res.size() != usage.size()) return;
+    std::vector<uint32_t> folded;
+    const auto& lay = basalt::kernels::cpu::expert_layout();
+    if (lay.has_aliases && n_expert > 0 && hist_in.size() == (size_t) lay.n_layers * (size_t) n_expert) {
+        folded.assign(hist_in.size(), 0);
+        for (int64_t l = 0; l < lay.n_layers; ++l) {
+            const int64_t cl = lay.canon_layer(l);
+            for (int64_t e = 0; e < n_expert; ++e)
+                folded[(size_t) cl * (size_t) n_expert + (size_t) e] += hist_in[(size_t) l * (size_t) n_expert + (size_t) e];
+        }
+    }
+    const std::vector<uint32_t>& hist = folded.empty() ? hist_in : folded;
     std::vector<uint8_t> allow(hist.size(), 1);
     std::vector<std::pair<float, size_t>> rank;
     for (size_t i = 0; i < hist.size(); ++i) {
@@ -637,8 +649,20 @@ bool Engine::xq_drain() {
 }
 
 int Engine::init_tiers() {
-    all_experts_resident = tp.active || (!host_res.empty() &&
-        std::all_of(host_res.begin(), host_res.end(), [](int32_t r) { return r >= 0; }));
+    {
+        const auto& lay_t = basalt::kernels::cpu::expert_layout();
+        const bool alias_t = lay_t.has_aliases && lay_t.n_layers == g.n_layers;
+        bool all_res = !host_res.empty() && (size_t) host_res.size() == (size_t) (g.n_layers * g.n_expert);
+        for (int64_t l = 0; all_res && l < g.n_layers; ++l) {
+            if (alias_t && lay_t.is_alias(l)) continue;
+            for (int64_t e = 0; e < g.n_expert; ++e)
+                if (host_res[(size_t) (l * g.n_expert + e)] < 0) {
+                    all_res = false;
+                    break;
+                }
+        }
+        all_experts_resident = tp.active || all_res;
+    }
     if (usage_counts_wanted(o.adapt_every, o.adapt_swaps, all_experts_resident, multi_gpu, kv_floor))
         drive.d.usage.assign((size_t) (g.n_layers * g.n_expert), 0.0f);
 

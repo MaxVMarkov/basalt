@@ -6,6 +6,7 @@
 #include "basalt/core/progress.hpp"
 #include "basalt/log.hpp"
 #include "basalt/prefill/moe_stq.hpp"
+#include "basalt/kernels/cpu/expert_layout.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -27,6 +28,7 @@ struct StqItem {
 void run_stq_items(const StqPtrs& p, const basalt::kernels::cpu::ExpertLayout& lay, int64_t l,
                    const StqItem* items, int n_items, const float* x, const int32_t* src_ids, float* dm,
                    bool need_hf, cudaStream_t cs) {
+    l = lay.canon_layer(l);
     stq::RunArgs args;
     args.n_embd = N;
     args.n_ff = FF;
@@ -102,6 +104,7 @@ bool Prefill::Run::Chunk::Experts::stq_flat() {
     }
 
     const size_t per = (size_t) std::min<int>(stq::kMaxGroup, std::max(1, m.ring / 3));
+    const int64_t wl = lay.canon_layer(l);
     size_t k = seq_start[(size_t) l];
     const size_t kend = seq_start[(size_t) l + 1];
     StqItem items[stq::kMaxGroup];
@@ -117,7 +120,7 @@ bool Prefill::Run::Chunk::Experts::stq_flat() {
                 blob = m.stage_dev[k % (size_t) m.ring];
                 ++k;
             } else {
-                const int32_t rs = m.host_res && m.cache ? m.host_res[(size_t) l * (size_t) E + (size_t) e] : -1;
+                const int32_t rs = m.host_res && m.cache ? m.host_res[(size_t) wl * (size_t) E + (size_t) e] : -1;
                 if (rs < 0) {
                     err = "prefill: an expert is neither resident nor streamed";
                     return false;
@@ -139,7 +142,7 @@ bool Prefill::Run::Chunk::Experts::stq_flat() {
         }
         core::progress_beat();
         if (n_items > 0) {
-            run_stq_items(p, lay, l, items, n_items, x, m.src_dev, m.Dm, chunk.expert_steps, m.cs);
+            run_stq_items(p, lay, wl, items, n_items, x, m.src_dev, m.Dm, chunk.expert_steps, m.cs);
             if (chunk.expert_steps) {
                 const int64_t batch_rows = (int64_t) off_host[e0 + n_ex] - (int64_t) off_host[e0];
                 std::vector<int32_t> of((size_t) n_ex);

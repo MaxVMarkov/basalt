@@ -92,7 +92,11 @@ int dispatch(Context& context) {
         const bool ram_ok = srcp == &src && src.complement_ready();
         // the arena holds every expert in RAM (opening it fails when it cannot), so nothing it serves is file-backed
         const bool arena_ok = srcp == &arena_src && arena_src.mapped();
+        const auto& lay_rt = basalt::kernels::cpu::expert_layout();
+        const bool alias_rt = lay_rt.has_aliases && lay_rt.n_layers == g.n_layers;
+        const int64_t n_total_experts = (alias_rt ? lay_rt.unique_layers() : g.n_layers) * g.n_expert;
         for (int64_t l = 0; l < g.n_layers; ++l) {
+            if (alias_rt && lay_rt.is_alias(l)) continue;
             for (int64_t e = 0; e < g.n_expert; ++e) {
                 const uint64_t blob = basalt::kernels::cpu::expert_layout().blob_size(l, e);
                 const size_t i = (size_t) (l * g.n_expert + e);
@@ -112,10 +116,10 @@ int dispatch(Context& context) {
                 }
             }
         }
-        tier_spill = {n_file, g.n_layers * g.n_expert, b_file};
+        tier_spill = {n_file, n_total_experts, b_file};
         const double total = (double) (b_vram + b_peer + b_ram + b_top + b_file);
         if (total <= 0.0) return;
-        basalt::core::draft_cum_cpu_mb() = (float) ((double) (b_ram + b_top) / (double) (g.n_layers * g.n_expert) / 1e6);
+        basalt::core::draft_cum_cpu_mb() = (float) ((double) (b_ram + b_top) / (double) n_total_experts / 1e6);
         constexpr double kGiB = 1073741824.0;
         auto pct = [&](uint64_t b) { return 100.0 * (double) b / total; };
         // RAM is the loaded copy (the bytes the loader reports); the top-up added after the load is shown beside it
@@ -125,7 +129,7 @@ int dispatch(Context& context) {
                              "%.1f GiB%s (%.0f%%), file (SSD) %.1f GiB (%.0f%%); %.1f GiB in all, experts: %lld of %lld in RAM",
                      (double) b_vram / kGiB, pct(b_vram), (double) b_peer / kGiB, pct(b_peer), (double) b_ram / kGiB, top,
                      pct(b_ram + b_top), (double) b_file / kGiB, pct(b_file), total / kGiB,
-                     (long long) n_ram, (long long) (g.n_layers * g.n_expert));
+                     (long long) n_ram, (long long) n_total_experts);
         std::string levers = ", or a smaller quant";
         if (!o.resident_cpu_experts) levers += ", --resident-experts";
         if (o.peer_device < 1) levers += ", gpu 0,1 with gpu-mode peer";

@@ -102,8 +102,11 @@ uint64_t FileExpertSource::pinned_complement_bound(const ExpertCache& cache, int
                                                    uint64_t budget) const {
     const uint64_t page = std::max<uint64_t>(1, platform::system_page_size());
     uint64_t experts = 0, lend = 0;
+    const auto& lay_b = basalt::kernels::cpu::expert_layout();
+    const bool alias_b = lay_b.has_aliases && lay_b.n_layers == n_layers_;
     for (int64_t l = 0; l < n_layers_; ++l)
         for (int64_t e = 0; e < n_expert_; ++e) {
+            if (alias_b && lay_b.is_alias(l)) continue;
             const int32_t slot = cache.slot_of(l, e);
             const uint64_t bytes = detail::cache_complement_stride(blob_bytes_at(l, e), page);
             if (slot == kNotResident) experts += bytes;

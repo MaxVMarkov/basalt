@@ -17,6 +17,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 using basalt::kernels::cpu::ExpertLayout;
 
@@ -235,6 +237,47 @@ void per_expert() {
     check(desc_ok, "exl3_expert_desc_pair1 matches exl3_expert_layout across all 25 PAIR1 rates (2048x512)");
 }
 
+// ---- 5. looped-layer aliases (Agnes 3.1 Pro LoopDedup): shared expert offsets, canonical mapping, profile folding
+void aliases() {
+    namespace c = basalt::kernels::cpu;
+    std::string err;
+    c::NativeFmt nv;
+    check(c::native_fmt(40, 40, 2560, 640, nv, err), "NVFP4 format for the alias layout" + err);
+    const uint64_t b = nv.bytes, row = 2 * b, total = 2 * row;   // layers 0,1 unique; 2 -> 0, 3 -> 1
+    std::ostringstream text;
+    text << "# experts v7: layer gu_type d_type offset blob_bytes up_type (n_expert 2, total " << total << ")\n";
+    text << "0 40 40 0 " << b << " 40\n";
+    text << "1 40 40 " << row << " " << b << " 40\n";
+    text << "2 40 40 0 " << b << " 40\n";
+    text << "3 40 40 " << row << " " << b << " 40\n";
+    const bool ok = c::expert_layout_load_text(text.str(), 4, 2, err, 2560, 640);
+    check(ok, "looped alias layout loads" + (ok ? "" : ": " + err));
+    if (ok) {
+        const ExpertLayout& L = c::expert_layout();
+        check(L.has_aliases && L.unique_layers() == 2 && L.unique_total_bytes() == total && L.total == total &&
+                  L.canon_layer(0) == 0 && L.canon_layer(1) == 1 && L.canon_layer(2) == 0 && L.canon_layer(3) == 1 &&
+                  !L.is_alias(0) && L.is_alias(2) && L.is_alias(3),
+              "aliased layers map to their canonical layers and count once");
+        check(L.blob_offset(2, 0) == L.blob_offset(0, 0) && L.blob_offset(3, 1) == L.blob_offset(1, 1) &&
+                  L.blob_size(2, 1) == b && L.layer_total_bytes(3) == row,
+              "aliased layer queries resolve to the canonical layer's bytes");
+        std::vector<std::pair<int32_t, int32_t>> profile = {{0, 0}, {1, 0}, {2, 0}, {3, 0},
+                                                            {0, 1}, {1, 1}, {2, 1}, {3, 1}};
+        c::fold_aliased_profile(L, profile);
+        const std::vector<std::pair<int32_t, int32_t>> want = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+        check(profile == want, "fold_aliased_profile keeps only canonical pairs, multi-pass heat first");
+    }
+    std::ostringstream bad;
+    bad << "# experts v7: layer gu_type d_type offset blob_bytes up_type (n_expert 2, total " << total << ")\n";
+    bad << "0 40 40 0 " << b << " 40\n";
+    bad << "1 40 40 " << row << " " << b << " 40\n";
+    bad << "2 40 40 5 " << b << " 40\n";
+    err.clear();
+    check(!c::expert_layout_load_text(bad.str(), 3, 2, err, 2560, 640) &&
+              err.find("missing or not contiguous") != std::string::npos,
+          "an alias at an offset no earlier layer holds is refused");
+}
+
 // ---- 4. tensor mode's halves
 void halves() {
     namespace c = basalt::kernels::cpu;
@@ -273,6 +316,7 @@ int main(int argc, char** argv) {
     mixed();
     per_expert();
     halves();
+    aliases();
     std::printf(g_fail ? "expert_layout_test: %d FAILED\n" : "expert_layout_test: all passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "basalt/models/qwen4exp/kernels/dec_moe.hpp"
+#include "basalt/kernels/cpu/expert_layout.hpp"
 #include <algorithm>
 #include <climits>
 #include <cstddef>
@@ -90,8 +91,11 @@ inline void refresh_cpu_warm_layers(const int32_t* res0, const int32_t* res1,
                                     int n_layers, int n_expert, std::vector<uint8_t>& has_cpu) {
     has_cpu.assign(n_layers > 0 ? (size_t) n_layers : 0, 0);
     if (res0 == nullptr || n_layers <= 0 || n_expert <= 0) return;
+    const auto& lay_warm = basalt::kernels::cpu::expert_layout();
+    const bool aliased = lay_warm.has_aliases && lay_warm.n_layers == n_layers && lay_warm.n_expert == n_expert;
     for (int l = 0; l < n_layers; ++l) {
-        const size_t base = (size_t) l * (size_t) n_expert;
+        const int64_t cl = aliased ? lay_warm.canon_layer(l) : l;
+        const size_t base = (size_t) cl * (size_t) n_expert;
         for (int e = 0; e < n_expert; ++e) {
             const size_t idx = base + (size_t) e;
             if (res0[idx] >= 0) continue;

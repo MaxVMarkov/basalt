@@ -312,6 +312,7 @@ bool PeerExperts::ensure_stq_scratch(std::string& err) {
 }
 
 bool PeerExperts::set_stq_layer(int64_t layer, std::vector<int> gu_types, std::vector<int> d_types, std::string& err) {
+    layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
     if (layer < 0 || layer >= n_layers_) return true;
     if (!ensure_stq_scratch(err)) return false;
     if ((int64_t) stq_gu_types_.size() < n_layers_) {
@@ -448,6 +449,7 @@ bool PeerExperts::verify_fill(std::string& err) {
 bool PeerExperts::launch(int64_t layer, const float* x, const int32_t* ids, int64_t n_tok, int64_t k,
                          const int32_t* kind, std::string& err, float* out) {
     const auto& lay = basalt::kernels::cpu::expert_layout();
+    layer = lay.canon_layer(layer);
     if (!lay.native) {
         err = "peer experts: only native packs are supported";
         return false;
@@ -500,6 +502,7 @@ bool PeerExperts::adapt(const float* usage, const int32_t* res0, int max_swaps, 
     std::vector<Swap> swaps;
     std::vector<std::pair<float, int32_t>> cand, vict;
     for (int64_t l = 0; l < n_layers_; ++l) {
+        if (lay.has_aliases && lay.is_alias(l)) continue;   // looped alias layers share their canonical layer's experts
         cand.clear();
         vict.clear();
         const float* u = usage + l * n_expert_;
@@ -586,6 +589,8 @@ PeerExperts::SlotStats PeerExperts::slot_stats() const {
 }
 
 bool PeerExperts::reassign(int64_t layer, int32_t in, int64_t lout, int32_t out, const uint8_t* blob, std::string& err) {
+    layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
+    lout = basalt::kernels::cpu::expert_layout().canon_layer(lout);
     const size_t i_in = (size_t) (layer * n_expert_ + in), i_out = (size_t) (lout * n_expert_ + out);
     const int32_t slot = res_[i_in];
     hold_[i_in] = 0;
@@ -618,6 +623,7 @@ bool PeerExperts::reassign(int64_t layer, int32_t in, int64_t lout, int32_t out,
 }
 
 bool PeerExperts::copy_to(int64_t layer, int64_t expert, uint8_t* dst, cudaStream_t stream, std::string& err) {
+    layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
     const uint8_t* p = slot_ptr(layer, expert);
     if (p == nullptr) { err = "peer experts: an expert to copy out is not resident"; return false; }
     return ck(cudaMemcpyPeerAsync(dst, 0, p, device_, (size_t) basalt::kernels::cpu::expert_layout().blob_bytes(layer),

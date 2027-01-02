@@ -68,7 +68,10 @@ public:
     uint64_t room() const;
     /// Slots of the given sizes; `admit` says which expert each holds and the loader writes it at `slot_ptr`.
     bool open_slots(const std::vector<int64_t>& slot_bytes, std::string& err);
-    void admit(int64_t layer, int64_t expert, int32_t slot) { res_[(size_t) (layer * n_expert_ + expert)] = slot; }
+    void admit(int64_t layer, int64_t expert, int32_t slot) {
+        layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
+        res_[(size_t) (layer * n_expert_ + expert)] = slot;
+    }
     uint8_t* slot_ptr(int32_t slot) { return cache_.device_slot(slot); }
     /// Queues, in this order, a copy of a slot's blob into `out` and of `in` into the slot (both pinned, portable host
     /// memory); `read_wait` waits for those queued. Each of these returns a refused submission's error.
@@ -140,10 +143,14 @@ public:
     int device() const { return device_; }
 
     /// Whether the peer holds (layer, expert) right now.
-    bool has(int64_t layer, int64_t expert) const { return res_[(size_t) (layer * n_expert_ + expert)] >= 0; }
+    bool has(int64_t layer, int64_t expert) const {
+        layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
+        return res_[(size_t) (layer * n_expert_ + expert)] >= 0;
+    }
 
     /// The device address of (layer, expert)'s blob on the peer, or null when it is not resident.
     const uint8_t* slot_ptr(int64_t layer, int64_t expert) {
+        layer = basalt::kernels::cpu::expert_layout().canon_layer(layer);
         const int32_t sl = res_[(size_t) (layer * n_expert_ + expert)];
         return sl >= 0 ? cache_.device_slot(sl) : nullptr;
     }

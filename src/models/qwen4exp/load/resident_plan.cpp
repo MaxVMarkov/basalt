@@ -85,12 +85,14 @@ int resident_plan(Context& context) {
         if (srcp == nullptr || o.prefill_chunk <= 0) return;
         uint64_t pinned = 0, total = 0;
         const auto& lay = basalt::kernels::cpu::expert_layout();
-        for (int64_t l = 0; l < g.n_layers; ++l)
+        for (int64_t l = 0; l < g.n_layers; ++l) {
+            if (lay.is_alias(l)) continue;
             for (int64_t e = 0; e < g.n_expert; ++e) {
                 const uint64_t b = lay.blob_size(l, e);
                 total += b;
                 if (srcp->pinned(l, e)) pinned += b;
             }
+        }
         basalt::prefill::Prefill::set_pinned_share(total ? (double) pinned / (double) total : 1.0);
     };
     measure_pinned_share();
@@ -356,12 +358,15 @@ int resident_plan(Context& context) {
         const int64_t spares = adapt_fast_on ? o.adapt_swaps * kSatBoost + std::max(o.peer_adapt_swaps, o.adapt_swaps) : 0;
         const uint64_t bound = o.resident_pin ? context.src->pinned_complement_bound(xcache, lend_from, spares, o.resident_budget) : 0;
         if (const int rc = open_peer(bound)) return rc;
-        for (int64_t l = 0; l < g.n_layers; ++l)
+        const auto& lay_po = basalt::kernels::cpu::expert_layout();
+        for (int64_t l = 0; l < g.n_layers; ++l) {
+            if (lay_po.has_aliases && lay_po.n_layers == g.n_layers && lay_po.is_alias(l)) continue;
             for (int64_t e = 0; e < g.n_expert; ++e)
                 if (peer.has(l, e)) {
                     peer_only.emplace_back((int32_t) l, (int32_t) e);
-                    peer_only_bytes += basalt::kernels::cpu::expert_layout().blob_size(l, e);
+                    peer_only_bytes += lay_po.blob_size(l, e);
                 }
+        }
     }
 
     context.measure_pinned_share = measure_pinned_share;

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "basalt/platform/clock.hpp"
+#include "basalt/kernels/cpu/expert_layout.hpp"
 
 #include <algorithm>
 #include <condition_variable>
@@ -65,8 +66,17 @@ private:
 /// The range is clamped to the table.
 inline bool experts_home(const std::vector<int32_t>& res, int64_t lo, int64_t hi) {
     const int64_t end = std::min<int64_t>(hi, (int64_t) res.size());
-    for (int64_t i = std::max<int64_t>(lo, 0); i < end; ++i)
-        if (res[(size_t) i] < 0) return false;
+    const auto& lay = basalt::kernels::cpu::expert_layout();
+    const bool aliased = lay.has_aliases && lay.n_layers > 0 && lay.n_expert > 0 &&
+                         (int64_t) res.size() == lay.n_layers * lay.n_expert;
+    for (int64_t i = std::max<int64_t>(lo, 0); i < end; ++i) {
+        size_t idx = (size_t) i;
+        if (aliased) {
+            const int64_t cl = lay.canon_layer(i / lay.n_expert);
+            idx = (size_t) (cl * lay.n_expert + i % lay.n_expert);
+        }
+        if (res[idx] < 0) return false;
+    }
     return true;
 }
 
